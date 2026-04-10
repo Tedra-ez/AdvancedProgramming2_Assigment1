@@ -1,0 +1,55 @@
+### 1) Create doctor
+POST http://localhost:8081/doctors
+Content-Type: application/json
+
+{
+  "full_name": "Dr. Aisha Seitkali",
+  "specialization": "Cardiology",
+  "email": "a.seitkali@clinic.kz"
+}
+
+### 2) List doctors
+GET http://localhost:8081/doctors
+
+### 3) Get doctor by id
+GET http://localhost:8081/doctors/doctor-1
+
+### 4) Create appointment
+POST http://localhost:8082/appointments
+Content-Type: application/json
+
+{
+  "title": "Initial cardiac consultation",
+  "description": "Patient referred for palpitations and shortness of breath",
+  "doctor_id": "doctor-1"
+}
+
+### 5) List appointments
+GET http://localhost:8082/appointments
+
+### 6) Get appointment by id
+GET http://localhost:8082/appointments/appointment-1
+
+### 7) Update appointment status
+PATCH http://localhost:8082/appointments/appointment-1/status
+Content-Type: application/json
+
+{
+  "status": "in_progress"
+}
+
+### 8) Invalid transition done -> new
+PATCH http://localhost:8082/appointments/appointment-1/status
+Content-Type: application/json
+
+{
+  "status": "done"
+}
+
+###
+PATCH http://localhost:8082/appointments/appointment-1/status
+Content-Type: application/json
+
+{
+  "status": "new"
+}
