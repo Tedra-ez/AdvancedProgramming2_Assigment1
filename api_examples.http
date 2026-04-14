@@ -1,55 +1,51 @@
-### 1) Create doctor
-POST http://localhost:8081/doctors
-Content-Type: application/json
+# grpcurl command list (testing artifact)
+# Prereq: start doctor-service on :50051 and appointment-service on :50052
 
-{
-  "full_name": "Dr. Aisha Seitkali",
-  "specialization": "Cardiology",
-  "email": "a.seitkali@clinic.kz"
-}
+# 1) Create doctor
+grpcurl -plaintext -d '{
+  "full_name":"Dr. Aisha Seitkali",
+  "specialization":"Cardiology",
+  "email":"a.seitkali@clinic.kz"
+}' localhost:50051 doctor.DoctorService/CreateDoctor
 
-### 2) List doctors
-GET http://localhost:8081/doctors
+# 2) List doctors
+grpcurl -plaintext -d '{}' localhost:50051 doctor.DoctorService/ListDoctors
 
-### 3) Get doctor by id
-GET http://localhost:8081/doctors/doctor-1
+# 3) Get doctor by id
+grpcurl -plaintext -d '{"id":"doctor-1"}' localhost:50051 doctor.DoctorService/GetDoctor
 
-### 4) Create appointment
-POST http://localhost:8082/appointments
-Content-Type: application/json
+# 4) Create appointment
+grpcurl -plaintext -d '{
+  "title":"Initial cardiac consultation",
+  "description":"Patient referred for palpitations and shortness of breath",
+  "doctor_id":"doctor-1"
+}' localhost:50052 appointment.AppointmentService/CreateAppointment
 
-{
-  "title": "Initial cardiac consultation",
-  "description": "Patient referred for palpitations and shortness of breath",
-  "doctor_id": "doctor-1"
-}
+# 5) List appointments
+grpcurl -plaintext -d '{}' localhost:50052 appointment.AppointmentService/ListAppointments
 
-### 5) List appointments
-GET http://localhost:8082/appointments
+# 6) Get appointment by id
+grpcurl -plaintext -d '{"id":"appointment-1"}' localhost:50052 appointment.AppointmentService/GetAppointment
 
-### 6) Get appointment by id
-GET http://localhost:8082/appointments/appointment-1
+# 7) Update appointment status -> in_progress
+grpcurl -plaintext -d '{"id":"appointment-1","status":"in_progress"}' localhost:50052 appointment.AppointmentService/UpdateAppointmentStatus
 
-### 7) Update appointment status
-PATCH http://localhost:8082/appointments/appointment-1/status
-Content-Type: application/json
+# 8) Update appointment status -> done
+grpcurl -plaintext -d '{"id":"appointment-1","status":"done"}' localhost:50052 appointment.AppointmentService/UpdateAppointmentStatus
 
-{
-  "status": "in_progress"
-}
+# 9) Invalid transition done -> new (expect InvalidArgument)
+grpcurl -plaintext -d '{"id":"appointment-1","status":"new"}' localhost:50052 appointment.AppointmentService/UpdateAppointmentStatus
 
-### 8) Invalid transition done -> new
-PATCH http://localhost:8082/appointments/appointment-1/status
-Content-Type: application/json
+# 10) Remote doctor missing (expect FailedPrecondition)
+grpcurl -plaintext -d '{
+  "title":"Follow-up visit",
+  "description":"Doctor ID does not exist",
+  "doctor_id":"doctor-999"
+}' localhost:50052 appointment.AppointmentService/CreateAppointment
 
-{
-  "status": "done"
-}
-
-###
-PATCH http://localhost:8082/appointments/appointment-1/status
-Content-Type: application/json
-
-{
-  "status": "new"
-}
+# 11) Doctor service unavailable (stop doctor-service, then expect Unavailable)
+grpcurl -plaintext -d '{
+  "title":"Emergency consultation",
+  "description":"Doctor service down scenario",
+  "doctor_id":"doctor-1"
+}' localhost:50052 appointment.AppointmentService/CreateAppointment

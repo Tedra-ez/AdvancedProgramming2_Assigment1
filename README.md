@@ -1,138 +1,164 @@
-# AP2 Assignment 1
-## Clean Architecture-Based Microservices
+# AP2 Assignment 2
+## gRPC Migration of Medical Scheduling Platform
 
-## 1) Project Overview
+## Project Overview
 
-This project is a two-service medical scheduling platform in Go:
+This repository contains two microservices migrated from REST to gRPC:
 
-- `Doctor Service` manages doctors.
-- `Appointment Service` manages appointments.
-- Services communicate only through REST.
+- `Doctor Service` owns doctor data and validation rules.
+- `Appointment Service` owns appointment data and status transitions.
+- All client-to-service and inter-service communication is gRPC.
 
-## 2) Services
+Business logic and Clean Architecture boundaries from Assignment 1 are preserved.
 
-### Doctor Service (`http://localhost:8081`)
+## Architecture and Responsibilities
 
-Endpoints:
-- `POST /doctors`
-- `GET /doctors/:id`
-- `GET /doctors`
+Each service keeps the same dependency direction:
 
-Rules:
-- `full_name` is required
-- `email` is required
-- `email` must be unique
+`transport/grpc -> usecase -> interfaces <- repository/client`
 
-### Appointment Service (`http://localhost:8082`)
+- `model`: domain entities and rules.
+- `usecase`: business rules.
+- `repository`: in-memory data storage.
+- `transport/grpc`: thin gRPC delivery layer with proto-domain mapping.
+- `app`/`cmd`: wiring, dependency injection, and gRPC server startup.
 
-Endpoints:
-- `POST /appointments`
-- `GET /appointments/:id`
-- `GET /appointments`
-- `PATCH /appointments/:id/status`
+Service ownership:
 
-Rules:
-- `title` is required
-- `doctor_id` is required
-- referenced doctor must exist in Doctor Service
-- `status` must be `new`, `in_progress`, or `done`
-- transition `done -> new` is not allowed
+- `doctor-service` owns `Doctor`.
+- `appointment-service` owns `Appointment`.
 
-## 3) Architecture
+## gRPC Ports and Flow
 
-Each service follows Clean Architecture:
+- `doctor-service`: `localhost:50051`
+- `appointment-service`: `localhost:50052`
 
-- `model`
-- `usecase`
-- `repository`
-- `transport/http`
-- `app`
+Communication flow:
 
-Dependency flow:
+1. Client calls `AppointmentService` RPC.
+2. Appointment use case validates input.
+3. Appointment service calls `DoctorService.GetDoctor` via injected gRPC client.
+4. On successful doctor validation, appointment use case proceeds.
+5. Errors are mapped to standard gRPC status codes.
 
-`transport -> usecase -> interfaces <- repository/client`
+## Architecture Diagram
 
-Business logic is implemented in `usecase`.
-
-## 4) Project Structure
-
-```text
-.
-├── cmd
-│   ├── doctor
-│   └── appointment
-├── internal
-│   ├── doctor
-│   │   ├── app
-│   │   ├── model
-│   │   ├── repository
-│   │   ├── transport/http
-│   │   └── usecase
-│   └── appointment
-│       ├── app
-│       ├── client
-│       ├── model
-│       ├── repository
-│       ├── transport/http
-│       └── usecase
-├── api_examples.http
-├── go.mod
-├── go.sum
-├── main.go
-└── README.md
+```mermaid
+flowchart LR
+    C[Client / grpcurl] --> A[Appointment Service :50052]
+    A -->|GetDoctor (gRPC)| D[Doctor Service :50051]
+    A --> AR[(Appointment Repository)]
+    D --> DR[(Doctor Repository)]
 ```
 
-## 5) Inter-Service Communication
+## Proto Contracts
 
-`Appointment Service` calls:
+Proto files:
 
-- `GET /doctors/:id`
+- `doctor-service/proto/doctor.proto`
+- `appointment-service/proto/appointment.proto`
 
-Result handling:
+Generated stubs (committed):
 
-- `200` -> doctor exists
-- `404` -> doctor does not exist
-- timeout/network error -> doctor service unavailable
+- `doctor-service/proto/doctor.pb.go`
+- `doctor-service/proto/doctor_grpc.pb.go`
+- `appointment-service/proto/appointment.pb.go`
+- `appointment-service/proto/appointment_grpc.pb.go`
 
-## 6) Failure Scenario
+### Doctor Service RPCs
 
-If Doctor Service is unavailable:
+- `CreateDoctor(CreateDoctorRequest) returns (DoctorResponse)`
+- `GetDoctor(GetDoctorRequest) returns (DoctorResponse)`
+- `ListDoctors(ListDoctorsRequest) returns (ListDoctorsResponse)`
 
-- appointment create/update is rejected
-- response: `503 Service Unavailable`
-- error is logged inside Appointment Service
+Rules:
 
-Current resilience:
+- `full_name` required.
+- `email` required.
+- `email` must be unique.
 
-- outbound HTTP timeout is set to `2s`
+### Appointment Service RPCs
 
-## 7) Why No Shared Database
+- `CreateAppointment(CreateAppointmentRequest) returns (AppointmentResponse)`
+- `GetAppointment(GetAppointmentRequest) returns (AppointmentResponse)`
+- `ListAppointments(ListAppointmentsRequest) returns (ListAppointmentsResponse)`
+- `UpdateAppointmentStatus(UpdateStatusRequest) returns (AppointmentResponse)`
 
-Each service owns its data and repository implementation.
-This keeps boundaries clear and avoids tight coupling.
+Rules:
 
-## 8) Run
+- `title` required.
+- `doctor_id` required.
+- doctor must exist (remote gRPC check).
+- status must be `new`/`in_progress`/`done`.
+- `done -> new` transition is forbidden.
 
-Run both services with one command:
+## Error Handling Strategy
+
+gRPC status code mapping:
+
+- missing required fields -> `InvalidArgument`
+- duplicate email -> `AlreadyExists`
+- doctor not found in doctor service -> `NotFound` (Doctor Service)
+- doctor not found during appointment validation -> `FailedPrecondition`
+- doctor service unavailable/timeouts/network failures -> `Unavailable`
+- invalid status or forbidden transition -> `InvalidArgument`
+- appointment not found -> `NotFound`
+
+## Failure Scenario
+
+If `doctor-service` is down, `appointment-service` cannot validate doctor references:
+
+- create/update appointment calls fail;
+- appointment handler returns `codes.Unavailable`;
+- message: `cannot validate doctor: doctor service is unavailable`.
+
+Production extensions (not implemented in this assignment): retries, circuit breaker, and richer timeout policies.
+
+## REST vs gRPC Trade-offs
+
+1. **Performance/serialization:** gRPC uses protobuf (binary, compact, faster than JSON in most cases).
+2. **Contract safety:** `.proto` gives strict, versionable contracts and generated typed clients.
+3. **Developer ergonomics:** REST is easier to inspect manually; gRPC needs dedicated tools (`grpcurl`, Postman gRPC).
+4. **Streaming support:** gRPC natively supports streaming RPCs; REST typically requires extra patterns.
+
+Use REST for public/simple browser-facing APIs; use gRPC for internal microservice-to-microservice typed communication.
+
+## How To Regenerate Proto Stubs
+
+Install tools:
 
 ```bash
-go mod tidy
+go install google.golang.org/protobuf/cmd/protoc-gen-go@latest
+go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@latest
+```
+
+Generate:
+
+```bash
+export PATH="$PATH:$HOME/go/bin"
+protoc --proto_path=. --go_out=. --go-grpc_out=. \
+  doctor-service/proto/doctor.proto \
+  appointment-service/proto/appointment.proto
+```
+
+## Run Locally
+
+Start each service in separate terminals:
+
+```bash
+cd doctor-service
 go run .
 ```
 
-Optional separate run:
-
 ```bash
-go run ./cmd/doctor
+cd appointment-service
+go run .
 ```
 
-```bash
-go run ./cmd/appointment
-```
+Optional env vars:
 
-## 9) Quick Defense Notes
+- `DOCTOR_SERVICE_ADDR` (default: `localhost:50051`) for appointment service upstream target.
 
-- Thin handlers, business logic in `usecase`
-- Interface-based dependencies
-- REST-only boundary between services
-- Failure handling: stop Doctor Service, call `POST /appointments`, get `503`
+## Testing Artifact
+
+See `api_examples.http` for grpcurl command list covering all required RPCs and error scenarios.
